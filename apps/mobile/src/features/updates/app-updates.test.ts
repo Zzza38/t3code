@@ -17,6 +17,10 @@ vi.mock("expo-updates", () => ({
   reloadAsync: vi.fn(),
 }));
 
+vi.mock("@react-native-community/netinfo", () => ({
+  default: { fetch: vi.fn() },
+}));
+
 vi.mock("react-native", () => ({
   AppState: {
     currentState: "active",
@@ -304,15 +308,41 @@ describe("runAppUpdateCheck", () => {
 });
 
 describe("installAppUpdateChecks", () => {
-  it("checks once at launch and stops listening for foregrounds when disposed", () => {
+  it("checks once at launch and stops listening for foregrounds when disposed", async () => {
     const remove = vi.fn();
     vi.mocked(AppState.addEventListener).mockReturnValueOnce({ remove });
     const client = makeUpdateClient();
 
-    const dispose = installAppUpdateChecks(client);
-    expect(client.checkForUpdateAsync).toHaveBeenCalledOnce();
+    const dispose = installAppUpdateChecks(client, createAppUpdateDeferral(), async () => true);
+    await vi.waitFor(() => expect(client.checkForUpdateAsync).toHaveBeenCalledOnce());
     dispose();
 
     expect(remove).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["a metered network", async () => false],
+    ["an unknown network", async () => Promise.reject(new Error("no network state"))],
+  ])("skips launch and foreground checks on %s", async (_name, isUnmeteredNetwork) => {
+    let onAppStateChange: ((state: string) => void) | undefined;
+    vi.mocked(AppState.addEventListener).mockImplementationOnce((_event, listener) => {
+      onAppStateChange = listener as (state: string) => void;
+      return { remove: vi.fn() };
+    });
+    using _now = vi
+      .spyOn(Date, "now")
+      .mockReturnValueOnce(0)
+      .mockReturnValueOnce(60 * 60_000);
+    const isUnmetered = vi.fn(isUnmeteredNetwork);
+    const client = makeUpdateClient();
+
+    installAppUpdateChecks(client, createAppUpdateDeferral(), isUnmetered);
+    onAppStateChange?.("background");
+    onAppStateChange?.("active");
+
+    expect(isUnmetered).toHaveBeenCalledTimes(2);
+    // The gate's handlers were attached first, so they have run once these settle.
+    await Promise.allSettled(isUnmetered.mock.results.map((result) => result.value));
+    expect(client.checkForUpdateAsync).not.toHaveBeenCalled();
   });
 });

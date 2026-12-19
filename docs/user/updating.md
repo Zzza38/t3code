@@ -177,6 +177,8 @@ until you enable it and refresh provider status.
 
 Install App Store or Google Play releases as usual. The mobile app can also
 download updates in the background and apply them when you next leave the app.
+It skips these downloads on cellular data and on networks Android marks as
+metered, and waits until you are on an unmetered network.
 It saves drafts and queued messages before restarting. If you keep the app open
 for a long time, it may ask to install immediately; choosing **Later** leaves the
 update queued for the next suitable moment.

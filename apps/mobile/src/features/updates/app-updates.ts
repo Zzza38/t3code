@@ -1,3 +1,4 @@
+import NetInfo from "@react-native-community/netinfo";
 import * as Updates from "expo-updates";
 // Metro namespace imports evaluate unrelated React Native getters, including unavailable native modules.
 import { AppState } from "react-native";
@@ -480,16 +481,28 @@ function shouldRecheckAppUpdateOnForeground(
   );
 }
 
+/** Matches expo-updates' native WIFI_ONLY launch check: Android's metered flag, cellular on iOS. */
+async function defaultIsUnmeteredNetwork(): Promise<boolean> {
+  const state = await NetInfo.fetch();
+  return state.details?.isConnectionExpensive === false;
+}
+
 /**
  * App-lifetime update checks: one at launch, then again when the app returns
- * from a long stay in the background.
+ * from a long stay in the background. Both skip metered networks; manual checks do not.
  */
 export function installAppUpdateChecks(
   client: AppUpdateClient = Updates,
   deferral: AppUpdateDeferral = appUpdateDeferral,
+  isUnmeteredNetwork: () => Promise<boolean> = defaultIsUnmeteredNetwork,
 ): () => void {
   if (!isAppUpdateCheckAvailable(client)) return () => undefined;
-  void runAppUpdateCheck({ client, deferral });
+  const runAutomaticCheck = () =>
+    isUnmeteredNetwork().then(
+      (unmetered) => (unmetered ? runAppUpdateCheck({ client, deferral }) : undefined),
+      () => undefined,
+    );
+  void runAutomaticCheck();
   let backgroundedAtMs: number | null = null;
   const subscription = AppState.addEventListener("change", (state) => {
     if (state === "background") {
@@ -503,7 +516,7 @@ export function installAppUpdateChecks(
       deferral.pendingInstall,
     );
     backgroundedAtMs = null;
-    if (shouldCheck) void runAppUpdateCheck({ client, deferral });
+    if (shouldCheck) void runAutomaticCheck();
   });
   return () => subscription.remove();
 }
